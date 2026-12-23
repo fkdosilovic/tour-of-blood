@@ -1,0 +1,55 @@
+namespace bwc
+
+test "counts bytes, ASCII words, and newline bytes" {
+    let counter = Counter {}
+    counter.feed([0u8, 255u8, 9u8, 120u8, 13u8, 10u8, 11u8, 12u8, 121u8])
+    assert counter.counts.lines == 1
+    assert counter.counts.words == 3
+    assert counter.counts.bytes == 9
+}
+
+test "every split of the same input gives the same counts" {
+    let input: [u8] = "one two\nthree"
+    for split in 0..=input.len {
+        let counter = Counter {}
+        counter.feed(input[0..split])
+        counter.feed(input[split..input.len])
+        assert counter.counts.lines == 1
+        assert counter.counts.words == 3
+        assert counter.counts.bytes == 13
+    }
+}
+
+test "a long word stays one word across file reads" {
+    provide { std.sys.MemFs } {
+        let bytes = std.bytes.Bytes.new()
+        for i in 0..5000 {
+            bytes.push_byte('x')
+        }
+        std.sys.Fs.write("long.txt", bytes.view_of().to_vec())?
+        let counts = count_file("long.txt")?
+        assert counts.lines == 0
+        assert counts.words == 1
+        assert counts.bytes == 5000
+    }
+}
+
+test "reads stdin and selects columns in line-word-byte order" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("one two\nthree")
+        let options = cli.parse<Options>(["-cl"])?
+        assert run(options)? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "1 13\n"
+    }
+}
+
+test "continues after a missing file and totals successful inputs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("first.txt", "a b\n")?
+        std.sys.write_text("last.txt", "c")?
+        let options = cli.parse<Options>(["first.txt", "missing.txt", "last.txt"])?
+        assert run(options)? == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "1 2 4 first.txt\n0 1 1 last.txt\n1 3 5 total\n"
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("missing.txt")
+    }
+}

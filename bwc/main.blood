@@ -1,0 +1,91 @@
+namespace bwc
+
+@derive(cli.Command)
+@cli.Command(name: "bwc", about: "Count lines, words, and bytes.")
+pub struct Options {
+    @cli.Command(short: "l", help: "Count newline bytes")
+    lines: bool,
+    @cli.Command(short: "w", help: "Count words separated by ASCII whitespace")
+    words: bool,
+    @cli.Command(short: "c", help: "Count bytes")
+    bytes: bool,
+    @cli.Command(positional: true, value_name: "FILE", help: "Input file; use - for stdin")
+    files: Vec<str>,
+}
+
+fn append_count(mut row: str, count: u64) {
+    if !row.is_empty() {
+        row.push(" ")
+    }
+    row.push_u64(count)
+}
+
+fn write_counts(options: Options, counts: Counts, label: str)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let all_counts = !(options.lines || options.words || options.bytes)
+    let row = ""
+    if all_counts || options.lines {
+        append_count(mut row, counts.lines)
+    }
+    if all_counts || options.words {
+        append_count(mut row, counts.words)
+    }
+    if all_counts || options.bytes {
+        append_count(mut row, counts.bytes)
+    }
+    if !label.is_empty() {
+        row.push(" ")
+        row.push(label)
+    }
+    row.push("\n")
+    std.sys.Stdio.write_out(row)?
+}
+
+fn count_operand(path: str) -> Counts needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    try {
+        if path == "-" { count_stdin()? } else { count_file(path)? }
+    } catch {
+        error => fail error.with_path(path),
+    }
+}
+
+pub fn run(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if options.files.is_empty() {
+        let counts = count_operand("-")?
+        write_counts(options, counts, "")?
+        return 0
+    }
+
+    let total = Counts {}
+    let status: u8 = 0
+    for path in options.files {
+        let counts = try {
+            count_operand(path)?
+        } catch {
+            error => {
+                std.sys.Stdio.eprintln("bwc: ${std.text.show(error)}")
+                status = 1
+                continue
+            },
+        }
+        write_counts(options, counts, path)?
+        total.add(counts)
+    }
+    if options.files.len() > 1 {
+        write_counts(options, total, "total")?
+    }
+    status
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let options = cli.parse<Options>(std.os.args())?
+        run(options)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("bwc: ${std.text.show(std.sys.IoError { kind, path })}")
+            1
+        },
+        usage => cli.report(move usage),
+    }
+}

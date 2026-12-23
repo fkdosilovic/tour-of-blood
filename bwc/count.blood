@@ -1,0 +1,60 @@
+namespace bwc
+
+@derive(Copy)
+pub struct Counts {
+    lines: u64 = 0,
+    words: u64 = 0,
+    bytes: u64 = 0,
+}
+
+@derive(Copy)
+pub struct Counter {
+    counts: Counts = Counts {},
+    in_word: bool = false,
+}
+
+/// Count a borrowed chunk, remembering whether the previous chunk ended inside a word.
+pub fn Counter.feed(mut counter: Counter, chunk: [u8]) {
+    counter.counts.bytes += chunk.len
+    for byte in chunk {
+        if byte == '\n' {
+            counter.counts.lines += 1
+        }
+        let is_word_byte = !std.bytes.is_space(byte)
+        if is_word_byte && !counter.in_word {
+            counter.counts.words += 1
+        }
+        counter.in_word = is_word_byte
+    }
+}
+
+pub fn Counts.add(mut total: Counts, counts: Counts) {
+    total.lines += counts.lines
+    total.words += counts.words
+    total.bytes += counts.bytes
+}
+
+const CHUNK_SIZE: u64 = 4096
+
+pub fn count_stdin() -> Counts needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let counter = Counter {}
+    let chunk = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
+    while std.sys.Stdio.read_in_max(mut chunk, CHUNK_SIZE)? > 0 {
+        counter.feed(chunk.view_of())
+        chunk.clear()
+    }
+    counter.counts
+}
+
+pub fn count_file(path: str) -> Counts needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move file)?
+
+    let counter = Counter {}
+    let chunk = std.bytes.Bytes.with_capacity(CHUNK_SIZE)
+    while std.sys.Fs.read_some_max(file, mut chunk, CHUNK_SIZE)? > 0 {
+        counter.feed(chunk.view_of())
+        chunk.clear()
+    }
+    counter.counts
+}
