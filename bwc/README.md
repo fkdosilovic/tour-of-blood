@@ -1,5 +1,8 @@
 # `bwc`: count lines, words, and bytes
 
+Follow the [step-by-step walkthrough](../docs/src/bwc.md) to build the counter
+from scratch, or run the finished program below.
+
 Install [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 and put `blood` on your `PATH`. Native builds need Clang 16 or newer.
 From the repository root:
