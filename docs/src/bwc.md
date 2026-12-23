@@ -62,8 +62,18 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 printf 'one two\nthree' | blood run
 ```
 
-The program prints `1`. Try adding a `\n` at the end of the input: it
-now prints `2`.
+The program prints `1`.
+
+### Exercise 1: Add a final newline
+
+Add `\n` after `three` and run the command again:
+
+```sh
+printf 'one two\nthree\n' | blood run
+```
+
+The program now prints `2`. It counts newline bytes, so an unterminated
+last line doesn't add to the total.
 
 ### Where names come from
 
@@ -119,9 +129,14 @@ requires a service. `needs` tracks service requirements, including those
 of functions you call; it isn't a list of types or namespaces you use.
 That is why `count_lines` can omit `needs` entirely.
 
-To see the distinction enforced, temporarily remove `needs { std.sys.Stdio }`
-from `main` and run `blood check`. The compiler reports `service_wiring`
-at the I/O call. Restore the clause before running the program again.
+### Exercise 2: Remove a required service
+
+Temporarily remove `needs { std.sys.Stdio }` from `main` and run
+`blood check`. Where does the compiler object: when you create the
+buffer, or when you read stdin? Look for `service_wiring` on the I/O call,
+then restore the clause and check again.
+
+### How I/O failures propagate
 
 `fails { std.sys.IoError }` is a separate part of the signature: it tells
 callers which typed failure can escape. On success, `read_in(mut input)?`
@@ -207,6 +222,10 @@ supplies the mutable receiver automatically. The `chunk: [u8]` parameter
 only borrows the slice returned by `view_of()`. The method changes the
 counter without changing or copying the input bytes.
 
+### Exercise 3: Count bytes in UTF-8 text
+
+Predict the three counts for each input, then run both commands:
+
 ```sh
 printf 'one two\nthree' | blood run
 printf 'café\n' | blood run
@@ -277,10 +296,15 @@ blood test --engine vm
 `test "name" { ... }` registers a test without a separate harness, and
 `assert` records a failed check if its condition is false. One test
 should pass. This isolated scanner test uses Blood's VM; you'll build the
-finished CLI as a native executable in the next section. To see the test
-catch the bug, temporarily put
-`counter.in_word = false` at the start of `feed`. The test fails
-because it now counts four words. Remove that line and run it again.
+finished CLI as a native executable in the next section.
+
+### Exercise 4: Break the chunk-boundary test
+
+Temporarily put `counter.in_word = false` at the start of `feed` and run
+`blood test --engine vm` again. Which assertion fails, and why? Once you
+reset the word state on every read, `thr` and `ee` count as two words.
+Remove the added line and rerun the test to confirm it passes again.
+
 The [finished tests][tests] try the same input at every split, including
 an empty chunk at either end.
 
@@ -308,8 +332,11 @@ names and help text. Its `bool` fields become flags and its positional
 text generated from the same declaration. The order of the flags
 doesn't change the order of the columns.
 
-Try a file, an intentionally missing file, and then stdin. From the
-finished project directory:
+### Exercise 5: Keep going after a file error
+
+Run the finished CLI with a file, an intentionally missing file, and
+then stdin. Before running it, predict which inputs will appear in the
+total and what exit status the shell will report.
 
 ```sh
 sample_dir=$(mktemp -d)
@@ -349,10 +376,11 @@ in-memory implementation. Blood calls an implementation of a service a
 selects the layer to use for the calls in that block. The test calls
 the same file-counting code without touching the host filesystem.
 
-## Try it yourself
+## Exercise 6: Compare ASCII and Unicode whitespace
 
-Add a test for a UTF-8 non-breaking space between `a` and `b`. Predict
-the line, word, and byte counts before running it. Then add a case with
+Return to your scratch project (`cd "$scratch/bwc"`) and add a test with a
+UTF-8 non-breaking space between `a` and `b`. Predict the line, word, and
+byte counts before running `blood test --engine vm`. Then add a case with
 an ordinary ASCII space and explain why the result changes. Keep
 `Counter.feed` independent of I/O.
 
