@@ -1,0 +1,60 @@
+namespace httpcheck
+
+@derive(cli.Command)
+@cli.Command(name: "httpcheck", about: "Check HTTP endpoints, or serve a local fixture.")
+pub struct Options {
+    @cli.Command(short: "j", help: "Maximum simultaneous checks (1–64)")
+    jobs: u64 = 4,
+    @cli.Command(help: "Per-request deadline in milliseconds (1–3600000)")
+    timeout_ms: u64 = 1000,
+    @cli.Command(help: "Serve the loopback fixture on PORT (0 chooses a free port)")
+    fixture: Option<u16> = .None,
+    @cli.Command(positional: true, value_name: "URL", help: "Endpoint to check")
+    urls: Vec<str>,
+}
+
+fn run(options: Options) -> u8
+    needs { std.sys.Net, std.sys.Stdio, std.tasks.Tasks, http.Client }
+    fails { std.sys.IoError } {
+    if options.fixture is .Some(port) {
+        if !options.urls.is_empty() {
+            std.sys.Stdio.eprintln("httpcheck: --fixture does not take URLs")
+            return 2
+        }
+        fixture(port)?
+        return 1
+    }
+    if options.urls.is_empty() || options.jobs < 1 || options.jobs > 64 ||
+        options.timeout_ms < 1 || options.timeout_ms > 3_600_000 {
+        std.sys.Stdio.eprintln("httpcheck: supply URLs, --jobs 1–64 and --timeout-ms 1–3600000 (see --help)")
+        return 2
+    }
+    let status: u8 = 0
+    provide { HttpProbe } {
+        let results = check_all(options.urls, options.jobs, options.timeout_ms)
+        for i in 0..results.len() {
+            let outcome = results[i]
+            std.sys.Stdio.write_out("${outcome.label()} ${options.urls[i]}\n")?
+            if !(outcome is .Ok) { status = 1 }
+        }
+    }
+    status
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        try {
+            let options = cli.parse<Options>(std.os.args())?
+            run(options)?
+        } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("httpcheck: ${std.text.show(std.sys.IoError { kind, path })}")
+                1
+            },
+            usage => cli.report(move usage),
+        }
+    }
+}

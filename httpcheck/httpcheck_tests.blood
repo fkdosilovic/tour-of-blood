@@ -1,0 +1,64 @@
+namespace httpcheck
+
+test "loopback returns HTTP statuses and a refused connection" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+        HttpProbe,
+    } {
+        let listener = std.sys.Net.listen(loopback(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let base = "http://127.0.0.1:$port"
+
+        // A bound but non-listening TCP socket reserves a port that will refuse connections.
+        let closed = std.sys.Net.socket(.V4, .Stream)?
+        defer std.sys.Net.close_quiet(move closed)
+        std.sys.Net.bind(closed, loopback(0))?
+        let refused = std.sys.Net.local_port(closed)?
+
+        scope {
+            let server = fork {
+                try {
+                    with_timeout(std.time.seconds(8)) {
+                        serve_one(listener)?
+                        serve_one(listener)?
+                    }
+                    true
+                } catch {
+                    std.tasks.Timeout {} | std.sys.IoError { .. } => false,
+                }
+            }
+            let results = check_all(["$base/fail", "http://127.0.0.1:$refused/", "$base/ok"], 2, 3000)
+            assert results == [Outcome.HttpError(503), Outcome.ConnectionFailure, Outcome.Ok(200)]
+            assert server.join_ok()
+        }
+    }
+}
+
+layer DelayedProbe: Probe needs { std.tasks.Tasks } {
+    fn get_status(url: str, timeout_ms: u64) -> u16 {
+        let delay = if url == "slow" { 60 } else { 10 }
+        std.tasks.sleep(std.time.millis(delay)) catch { std.tasks.Cancelled {} => return 0 }
+        if url == "unhealthy" { 503 } else { 200 }
+    }
+}
+
+test "simulated deadline cancels a slow probe and leaves the next check runnable" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, DelayedProbe } {
+        let start = std.sys.Clock.now()
+        assert check_one("slow", 25) == Outcome.Timeout
+        assert std.sys.Clock.now() - start == 25_000_000
+        assert check_one("fast", 25) == Outcome.Ok(200)
+        assert std.sys.Clock.now() - start == 35_000_000
+    }
+}
+
+test "simulated workers overlap within the limit and keep input order" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, DelayedProbe } {
+        let start = std.sys.Clock.now()
+        let outcomes = check_all(["slow", "unhealthy", "slow"], 2, 100)
+        assert outcomes == [Outcome.Ok(200), Outcome.HttpError(503), Outcome.Ok(200)]
+        assert std.sys.Clock.now() - start == 70_000_000
+    }
+}

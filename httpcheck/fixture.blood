@@ -1,0 +1,62 @@
+namespace httpcheck
+
+pub fn loopback(port: u16) -> std.sys.SocketAddr {
+    std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f00_0001), port)
+}
+
+fn reply(fd: std.os.Fd) needs { std.sys.Net, std.tasks.Tasks }
+    fails { std.sys.IoError, std.tasks.Cancelled } {
+    let request = std.bytes.Bytes.new()
+    let limit = 8192u64
+    let scanned = 0u64
+    while request.len() < limit {
+        if std.sys.Net.recv_upto(fd, mut request, limit - request.len())? == 0 { return }
+        let bytes = request.view_of()
+        if (try http.scan_head(bytes, mut scanned)) is .Ok(end) {
+            let head = http.parse_head(bytes, end) catch { http.Rejected { .. } => return }
+            let path = http.path(bytes, head)
+            let status: u16 = match path {
+                "/ok" => 200,
+                "/fail" => 503,
+                "/slow" => {
+                    std.tasks.sleep(std.time.seconds(2))?
+                    200
+                },
+                _ => 404,
+            }
+            std.sys.Net.send(fd, "${http.status_line(status)}Content-Length: 0\r\nConnection: close\r\n\r\n")?
+            return
+        }
+    }
+}
+
+pub fn serve_one(listener: std.os.Fd) needs { std.sys.Net, std.tasks.Tasks }
+    fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    // A disconnected or idle client should not take down the fixture.
+    try {
+        with_timeout(std.time.seconds(5)) { reply(fd)? }
+    } catch {
+        std.tasks.Timeout {} | std.tasks.Cancelled {} | std.sys.IoError { .. } => return,
+    }
+}
+
+pub fn fixture(port: u16) needs { std.sys.Net, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(loopback(port), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let actual = std.sys.Net.local_port(listener)?
+    std.sys.Stdio.write_out("fixture http://127.0.0.1:$actual\n")?
+
+    std.tasks.for_n_unordered(8, 8) { _ =>
+        loop {
+            try { serve_one(listener)? } catch {
+                err => {
+                    std.sys.Stdio.eprintln("httpcheck fixture: ${std.text.show(err)}")
+                    break
+                },
+            }
+        }
+    }
+}

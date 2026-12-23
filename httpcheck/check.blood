@@ -1,0 +1,59 @@
+namespace httpcheck
+
+@derive(Copy, std.Eq)
+pub enum Outcome {
+    Ok(u16),
+    HttpError(u16),
+    ConnectionFailure,
+    RequestError,
+    Timeout,
+}
+
+pub shareable service Probe {
+    fn get_status(url: str, timeout_ms: u64) -> u16 fails { http.ClientError };
+}
+
+pub layer HttpProbe: Probe needs { http.Client } {
+    fn get_status(url: str, timeout_ms: u64) -> u16 fails { http.ClientError } {
+        let response = http.Client.get(url, http.RequestOptions {
+            timeout: .Some(http.ClientTimeout {
+                connect_ms: 0, headers_ms: 0, idle_ms: 0, total_ms: timeout_ms,
+            }),
+        })?
+        response.status
+    }
+}
+
+pub fn check_one(url: str, timeout_ms: u64) -> Outcome needs { Probe, std.tasks.Tasks } {
+    try {
+        let status = with_timeout(std.time.millis(timeout_ms.to_i64())) {
+            Probe.get_status(url, timeout_ms)?
+        }
+        if status >= 200 && status < 300 { .Ok(status) } else { .HttpError(status) }
+    } catch {
+        std.tasks.Timeout {} |
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => Outcome.Timeout,
+        http.ClientError.Request {
+            kind: http.RequestError.Connect { .. } | http.RequestError.Dns { .. } |
+                  http.RequestError.Transport { .. } | http.RequestError.BodyRead { .. }, ..
+        } => Outcome.ConnectionFailure,
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => Outcome.RequestError,
+    }
+}
+
+pub fn check_all(urls: [str], jobs: u64, timeout_ms: u64) -> Vec<Outcome>
+    needs { Probe, std.tasks.Tasks } requires jobs > 0 {
+    std.tasks.for_n_bounded<Outcome>(urls.len, jobs) { i =>
+        check_one(urls[i], timeout_ms)
+    }
+}
+
+pub fn Outcome.label(outcome: Outcome) -> str {
+    match outcome {
+        .Ok(status) => "ok $status",
+        .HttpError(status) => "http-error $status",
+        .ConnectionFailure => "connection-failure",
+        .RequestError => "request-error",
+        .Timeout => "timeout",
+    }
+}
