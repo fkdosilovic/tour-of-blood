@@ -1,4 +1,4 @@
-# Tours of Blood
+# Tour of blood
 
 Learn the [Blood programming language](https://github.com/anomalyco/blood)
 by building small programs you can run in your terminal. Each tour starts
@@ -11,5 +11,5 @@ remember what happened in the previous read.
 
 The tour uses Blood `0.0.19` and Clang 16 or newer. Installation links
 and commands are in the first chapter. The
-[source repository](https://github.com/fkdosilovic/blood-intro-for-humans)
+[source repository](https://github.com/fkdosilovic/tour-of-blood)
 contains the finished program and tests.

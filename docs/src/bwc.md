@@ -22,7 +22,7 @@ release manually, keep `blood` and its bundled `std-store` together. You
 can symlink the executable into `~/.local/bin` if that directory is on
 your `PATH`.
 
-From the Tours of Blood checkout, create a scratch project so you can edit
+From the Tour of blood checkout, create a scratch project so you can edit
 freely and still come back to the finished source:
 
 ```sh
@@ -264,6 +264,6 @@ behavior to preserve: “Using Blood 0.0.19, test that the `bwc` scanner
 splits only on ASCII whitespace, even if a UTF-8 sequence spans two
 chunks. Feed byte slices directly, and verify with `blood test`.”
 
-[tests]: https://github.com/fkdosilovic/blood-intro-for-humans/blob/master/bwc/bwc_tests.blood
-[main]: https://github.com/fkdosilovic/blood-intro-for-humans/blob/master/bwc/main.blood
-[count]: https://github.com/fkdosilovic/blood-intro-for-humans/blob/master/bwc/count.blood
+[tests]: https://github.com/fkdosilovic/tour-of-blood/blob/master/bwc/bwc_tests.blood
+[main]: https://github.com/fkdosilovic/tour-of-blood/blob/master/bwc/main.blood
+[count]: https://github.com/fkdosilovic/tour-of-blood/blob/master/bwc/count.blood

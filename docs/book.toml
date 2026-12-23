@@ -1,8 +1,8 @@
 [book]
-title = "Tours of Blood"
+title = "Tour of blood"
 description = "Learn the Blood programming language by building small programs."
 language = "en"
 
 [output.html]
-git-repository-url = "https://github.com/fkdosilovic/blood-intro-for-humans"
-edit-url-template = "https://github.com/fkdosilovic/blood-intro-for-humans/edit/master/docs/{path}"
+git-repository-url = "https://github.com/fkdosilovic/tour-of-blood"
+edit-url-template = "https://github.com/fkdosilovic/tour-of-blood/edit/master/docs/{path}"
