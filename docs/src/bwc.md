@@ -1,5 +1,7 @@
 # Tour 1: Build `bwc`
 
+The finished program behaves like this:
+
 ```sh
 printf 'one two\nthree' | ./bwc
 ```
@@ -63,12 +65,75 @@ printf 'one two\nthree' | blood run
 The program prints `1`. Try adding a `\n` at the end of the input: it
 now prints `2`.
 
-The two functions tell you different things. `count_lines` takes a
-borrowed slice of bytes (`[u8]`) and returns a number; it doesn't need a
-terminal or filesystem. `main` declares that it **needs** standard I/O
-and **can fail** with an I/O error. The `?` passes that failure back to
-the caller. The input buffer is a `let` binding, like `lines`; the
-call-site `mut` tells you that the read can change it.
+### Where names come from
+
+`namespace bwc` gives the declarations below it a shared name prefix.
+It lasts until the next `namespace` declaration or the end of the file.
+We'll add another file to `bwc` soon; it can refer to names in the same
+namespace directly. A namespace organizes **names**; a package organizes
+**source files and dependencies**. The generated `package.blood` has an
+`entry` pointing to `bwc.main`. `pub` exports `main`; `count_lines` is an
+internal helper.
+
+Blood uses dotted names instead of import statements. `std.bytes.Bytes`
+is the type `Bytes` in the standard library's `std.bytes` namespace, and
+`.new()` constructs one. Common names such as `Vec` (a growable collection)
+and `Option` (a value that may be absent) are available unqualified through
+the prelude.
+
+### Choose the type that matches the data
+
+`fn count_lines(input: [u8]) -> u64` takes a byte slice and returns a count.
+The `u` in `u8` and `u64` means unsigned; the number is the width in bits.
+A `u8` holds one byte, from 0 to 255. A `u64` can count well beyond 255
+newlines. Blood also has `u16` and `u32`, signed integers `i8`, `i16`,
+`i32`, and `i64`, floating-point types such as `f32` and `f64`, and `bool`
+for `true` or `false`. The comparison with `'\n'` checks for the newline
+byte; it doesn't decode the input as text.
+
+| Type | When to use it |
+| --- | --- |
+| `[u8]` | A borrowed view of bytes. `count_lines` can read them without owning or copying the buffer. |
+| `std.bytes.Bytes` | An owned, growable byte buffer. Use it when reading arbitrary input or appending raw bytes. |
+| `[u8; N]` / `Vec<u8>` | An array of `N` bytes / an owned, growable collection of byte elements. `Vec<T>` works for other element types too. |
+| `str` | Owned UTF-8 text: useful for filenames and messages. A borrowed text view has type `view str`. |
+
+`let lines: u64 = 0` declares a mutable local with an explicit type.
+`let input = ...` lets Blood infer its type from the constructor. The
+last expression, `lines`, supplies the return value without a `return`
+keyword. `main` omits `-> ...` because it returns unit (`()`).
+`"${...}\n"` builds text by interpolating the expression and appending
+a newline; `write_out` can borrow the text's UTF-8 bytes.
+
+### `needs` names services, not every dependency
+
+`std.sys.Stdio` is a **service**: a named interface for operations like
+reading stdin and writing stdout. `main` must declare it in `needs`
+because it calls those operations. For an executable, Blood wires in the
+default system implementation, `std.sys.SystemStdio`. A test can supply
+another implementation for the same service.
+
+`std.bytes.Bytes`, on the other hand, is a **data type**. `Bytes.new()`
+constructs a value, and `view_of()` borrows bytes from it. Neither call
+requires a service. `needs` tracks service requirements, including those
+of functions you call; it isn't a list of types or namespaces you use.
+That is why `count_lines` can omit `needs` entirely.
+
+To see the distinction enforced, temporarily remove `needs { std.sys.Stdio }`
+from `main` and run `blood check`. The compiler reports `service_wiring`
+at the I/O call. Restore the clause before running the program again.
+
+`fails { std.sys.IoError }` is a separate part of the signature: it tells
+callers which typed failure can escape. On success, `read_in(mut input)?`
+yields the number of bytes read; `0` ends the loop. On failure, `?`
+propagates the error instead of yielding a count. A `Result<T, E>` is
+different: it is an ordinary value you can store or match. This read
+yields a `u64` on success and uses `fails` for its error path.
+
+`mut input` at the call site grants the read operation exclusive
+mutable access to the buffer so it can append bytes. The buffer still
+belongs to `main`. Without `mut` or `move`, a parameter normally borrows
+its argument for reading.
 
 ## 2. Add word and byte counts
 
@@ -125,10 +190,22 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 ```
 
-Both files share `namespace bwc`. `Counter.feed` is a method: its first
-parameter is the counter itself. At a dot call such as `counter.feed(...)`,
-Blood supplies the mutable receiver. The slice returned by `view_of()`
-lends the bytes to the method without copying them.
+Both files declare `namespace bwc`, so `main.blood` can use `Counter`
+directly. `struct` groups named fields; `Counter {}` initializes them from
+their defaults. `Counts` holds the output, while `Counter` also remembers
+whether the last byte was inside a word.
+
+`@derive(Copy)` tells Blood to give these small structs value-copy
+semantics. `let counts = counter.counts` takes a copy of the three
+integers, leaving the counter intact. Owned buffers such as `Bytes`
+aren't `Copy`: borrow them when you only need access, or use `.clone()`
+when you need a separate owned value.
+
+`Counter.feed` is a method: it's declared as `Type.name` and takes a
+`Counter` as its first parameter. A dot call, `counter.feed(...)`,
+supplies the mutable receiver automatically. The `chunk: [u8]` parameter
+only borrows the slice returned by `view_of()`. The method changes the
+counter without changing or copying the input bytes.
 
 ```sh
 printf 'one two\nthree' | blood run
@@ -167,10 +244,15 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 ```
 
 `clear()` resets the buffer length so the next read can reuse its
-capacity. The borrow of the bytes ends when `feed` is done; `clear()`
-can then mutate the buffer. The counter lives **outside** the loop:
-if one chunk ends with `thr` and the next starts with `ee`, `in_word`
-is still `true`, and `ee` doesn't start a new word.
+capacity. The borrow checker lets `clear()` mutate the buffer because
+the view's last use was the call to `feed`. If you kept the view and used
+it after `clear()`, Blood would reject the intervening mutation. You
+don't have to annotate the view with a lifetime.
+
+The counter lives **outside** the loop: if one chunk ends with `thr` and
+the next starts with `ee`, `in_word` is still `true`, and `ee` doesn't
+start a new word. The test below uses string literals for convenience;
+the `[u8]` argument borrows their UTF-8 bytes.
 
 Create `count_tests.blood`. A test can force that exact split without
 relying on a pipe to deliver particular read sizes:
@@ -192,9 +274,11 @@ test "a word survives a chunk boundary" {
 blood test --engine vm
 ```
 
-One test should pass. This isolated scanner test uses Blood's VM; you'll
-build the finished CLI as a native executable in the next section. To see
-the test catch the bug, temporarily put
+`test "name" { ... }` registers a test without a separate harness, and
+`assert` records a failed check if its condition is false. One test
+should pass. This isolated scanner test uses Blood's VM; you'll build the
+finished CLI as a native executable in the next section. To see the test
+catch the bug, temporarily put
 `counter.in_word = false` at the start of `feed`. The test fails
 because it now counts four words. Remove that line and run it again.
 The [finished tests][tests] try the same input at every split, including
@@ -215,11 +299,14 @@ printf 'one two\nthree' | ./bwc -cl
 1 13
 ```
 
-The command-line parser in [`main.blood`][main] is generated from
-the `Options` struct by `@derive(cli.Command)`. Its `bool` fields become
-flags and its positional `Vec<str>` collects file arguments. Run
-`./bwc --help` to see the usage text generated from the same declaration.
-The order of the flags doesn't change the order of the columns.
+`@derive(...)` asks the compiler to generate an implementation from a
+declaration. Earlier, `@derive(Copy)` gave counts copy semantics. In
+[`main.blood`][main], `@derive(cli.Command)` generates the parser from
+the `Options` struct. The `@cli.Command(...)` attributes describe flag
+names and help text. Its `bool` fields become flags and its positional
+`Vec<str>` collects file arguments. Run `./bwc --help` to see the usage
+text generated from the same declaration. The order of the flags
+doesn't change the order of the columns.
 
 Try a file, an intentionally missing file, and then stdin. From the
 finished project directory:
@@ -240,17 +327,27 @@ Stdout contains:
 exit: 1
 ```
 
-Stderr also reports `missing.txt`. The CLI handles each input error so it
-can finish the other inputs before returning status `1`.
+Stderr also reports `missing.txt`. Look at `run` in [`main.blood`][main]:
+`try`/`catch` handles the failure for each input rather than letting it
+escape. The `catch` arm binds the error, prints it, and continues the
+loop. `run` still declares `fails { std.sys.IoError }` because failures
+such as writing to stdout can escape. The finished `main` catches those
+failures and returns a `u8` process exit status.
 
-In [`count.blood`][count], `count_file` uses the same scanner as
-stdin. It opens a descriptor via `std.sys.Fs`; the descriptor is
-**linear**, so the function must give it back. The `defer` registers a
-`close(move file)` immediately after the open succeeds. That transfers
-ownership to the close operation when the function exits, including when
-a read fails. The file-counting test calls this same function with
-`provide { std.sys.MemFs }`, which gives it an in-memory filesystem in
-place of the host filesystem.
+In [`count.blood`][count], `count_file` uses the same scanner as stdin
+but asks for the filesystem service, `std.sys.Fs`. `open` returns an
+owned file descriptor. The read calls borrow it; `close(move file)`
+takes ownership and consumes it. Unlike `mut`, `move` transfers the
+value instead of lending it. A descriptor is **linear**: Blood checks
+that you consume it exactly once.
+
+`defer` schedules the close when the function leaves its scope, even if
+a read fails and `?` propagates the error. The [file-counting test][tests]
+uses `provide { std.sys.MemFs }` to bind the `Fs` service to an
+in-memory implementation. Blood calls an implementation of a service a
+**layer**. `needs` declares what `count_file` depends on; `provide`
+selects the layer to use for the calls in that block. The test calls
+the same file-counting code without touching the host filesystem.
 
 ## Try it yourself
 
@@ -263,6 +360,9 @@ If you ask an agent to write the test, give it the version and the
 behavior to preserve: “Using Blood 0.0.19, test that the `bwc` scanner
 splits only on ASCII whitespace, even if a UTF-8 sequence spans two
 chunks. Feed byte slices directly, and verify with `blood test`.”
+
+For a quick reference after the tour, try `blood guide language`,
+`blood guide effects`, or `blood guide ownership`.
 
 [tests]: https://github.com/fkdosilovic/tour-of-blood/blob/master/bwc/bwc_tests.blood
 [main]: https://github.com/fkdosilovic/tour-of-blood/blob/master/bwc/main.blood
