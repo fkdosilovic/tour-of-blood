@@ -19,7 +19,7 @@ need internet access.
 
 ## 1. Make one GET
 
-Use [Blood 0.0.19][release] and Clang 16 or newer. If you unpack Blood
+Use [Blood 0.0.22][release] and Clang 16 or newer. If you unpack Blood
 manually, keep the executable beside its bundled `std-store`.
 From the Tour of blood checkout, build the [finished program][source]
 to get a server for the earlier checkpoints:
@@ -53,7 +53,7 @@ cp "$tour_repo/httpcheck/package.blood" "$tour_repo/httpcheck/package.lock" .
 blood pkg fetch --offline
 ```
 
-The copied manifest pins Blood 0.0.19 and declares `http` as a first-party
+The copied manifest pins Blood 0.0.22 and declares `http` as a first-party
 dependency (`source: .Blood`). The lockfile records the exact packages to
 reuse. The manifest's `caps` and `grants` give those packages permission
 to use specific host capabilities. They don't pick the implementation of
@@ -342,7 +342,7 @@ The [finished source][source] includes the [fixture][fixture] and
 [CLI][main]. For the underlying Blood primitives, run
 `blood guide effects` and `blood guide concurrency`.
 
-[release]: https://github.com/anomalyco/blood/releases/tag/v0.0.19
+[release]: https://github.com/anomalyco/blood/releases/tag/v0.0.22
 [source]: https://github.com/fkdosilovic/tour-of-blood/tree/master/httpcheck
 [checker]: https://github.com/fkdosilovic/tour-of-blood/blob/master/httpcheck/check.blood
 [tests]: https://github.com/fkdosilovic/tour-of-blood/blob/master/httpcheck/httpcheck_tests.blood

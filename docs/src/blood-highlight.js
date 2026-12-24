@@ -1,4 +1,4 @@
-// Blood syntax follows the upstream v0.0.19 editor grammars.
+// Blood syntax follows the upstream v0.0.22 editor grammars.
 (() => {
     'use strict';
 

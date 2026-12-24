@@ -17,7 +17,7 @@ print, and process inputs larger than memory.
 
 ## 1. Count newline bytes
 
-Get [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
+Get [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
 from the [Blood releases page](https://github.com/anomalyco/blood/releases),
 and install Clang 16 or newer for native builds. If you extract the
 release manually, keep `blood` and its bundled `std-store` together. You
@@ -33,7 +33,7 @@ blood --version
 scratch=$(mktemp -d)
 blood new "$scratch/bwc" --name bwc
 cd "$scratch/bwc"
-blood toolchain use 0.0.19
+blood toolchain use 0.0.22
 ```
 
 Replace the generated `main.blood` with:
@@ -373,7 +373,7 @@ add a case with an ordinary ASCII space and explain why the result changes.
 Keep `Counter.feed` independent of I/O.
 
 If you ask an agent to write the test, give it the version and the
-behavior to preserve: “Using Blood 0.0.19, test that the `bwc` scanner
+behavior to preserve: “Using Blood 0.0.22, test that the `bwc` scanner
 splits only on ASCII whitespace, even if a UTF-8 sequence spans two
 chunks. Feed byte slices directly, and verify with `blood test`.”
 
