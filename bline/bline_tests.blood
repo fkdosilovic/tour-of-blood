@@ -1,0 +1,75 @@
+namespace bline
+
+fn get_feed(path: str) -> FeedPage needs { http.App } fails { std.Malformed, std.json.Bad } {
+    let response = http.call_req(http.TestReq.get(path))
+    assert response.status == 200
+    response.json<FeedPage>()?
+}
+
+fn create(user: str, body: str) -> Post needs { http.App } fails { std.Malformed, std.json.Bad } {
+    let response = http.call_req(http.TestReq.post("/users/$user/posts").json(NewPost { body: body.clone() }))
+    assert response.status == 201
+    response.json<Post>()?
+}
+
+test "following adds existing posts once and unfollowing removes only those posts" {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed, LiveApi, Bloodline.App } {
+        init_db()?
+        let bob = create("bob", "Bob's \"first\" post 🩸")?
+        assert bob.author == "bob" && bob.body == "Bob's \"first\" post 🩸"
+        assert get_feed("/users/alice/feed")?.posts.is_empty()
+        let alice = create("alice", "Alice's own post")?
+
+        let path = "/users/alice/following/bob"
+        assert http.call_req(http.TestReq.put(path)).status == 204
+        assert http.call_req(http.TestReq.put(path)).status == 204
+        let feed = get_feed("/users/alice/feed")?
+        assert feed.posts.len() == 2
+        assert feed.posts[0].id == alice.id && feed.posts[1].id == bob.id
+        assert http.call_req(http.TestReq.delete(path)).status == 204
+        assert http.call_req(http.TestReq.delete(path)).status == 204
+        let after = get_feed("/users/alice/feed")?
+        assert after.posts.len() == 1 && after.posts[0].id == alice.id
+        assert get_feed("/users/bob/feed")?.posts[0].id == bob.id
+    }
+}
+
+test "adjacent pages traverse tied timestamps and continue to older posts" {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed, LiveApi, Bloodline.App } {
+        init_db()?
+        let first = create("bob", "First")?
+        let second = create("bob", "Second")?
+        let third = create("bob", "Third")?
+        assert first.created_at == second.created_at && second.created_at == third.created_at
+        // Give the oldest post the largest ID to verify time takes precedence over ID.
+        let bob_id = user_id("bob")?
+        let older = insert_post(bob_id, "bob", "Older", first.created_at - 1)?
+        assert http.call_req(http.TestReq.put("/users/alice/following/bob")).status == 204
+
+        let page1 = get_feed("/users/alice/feed?limit=2")?
+        let cursor = page1.next_cursor ?? ""
+        assert page1.posts.len() == 2
+        assert page1.posts[0].id == third.id && page1.posts[1].id == second.id
+        assert cursor == "${second.created_at}:${second.id}"
+        let page2 = get_feed("/users/alice/feed?limit=2&cursor=$cursor")?
+        assert page2.posts.len() == 2
+        assert page2.posts[0].id == first.id && page2.posts[1].id == older.id
+        assert page2.next_cursor == .None
+    }
+}
+
+test "invalid inputs and unknown seeded users return client errors" {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed, LiveApi, Bloodline.App } {
+        init_db()?
+        let posts = "/users/bob/posts"
+        assert http.call_req(http.TestReq.post(posts).body_json("{\"body\":42}")).status == 422
+        assert http.call_req(http.TestReq.post(posts).body_json("{\"body\":\"  \"}")).status == 400
+        assert http.call_req(http.TestReq.put("/users/alice/following/alice")).status == 400
+        assert http.call_req(http.TestReq.put("/users/alice/following/eve")).status == 404
+        assert http.call_req(http.TestReq.get("/users/eve/feed")).status == 404
+        assert http.call_req(http.TestReq.get("/users/alice/feed?limit=0")).status == 400
+        assert http.call_req(http.TestReq.get("/users/alice/feed?limit=101")).status == 400
+        assert http.call_req(http.TestReq.get("/users/alice/feed?cursor=bad")).status == 400
+        assert get_feed("/users/bob/feed")?.posts.is_empty()
+    }
+}

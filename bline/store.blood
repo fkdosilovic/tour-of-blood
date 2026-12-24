@@ -1,0 +1,84 @@
+namespace bline
+
+@derive(std.Json, sql.Row)
+pub struct Post {
+    id: i64,
+    author: str,
+    body: str,
+    created_at: i64,
+}
+
+@derive(Copy)
+struct Cursor {
+    created_at: i64,
+    id: i64,
+}
+
+fn init_db() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS posts (
+            id INTEGER PRIMARY KEY,
+            author_id INTEGER NOT NULL REFERENCES users(id),
+            body TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS follows (
+            follower_id INTEGER NOT NULL REFERENCES users(id),
+            followee_id INTEGER NOT NULL REFERENCES users(id),
+            PRIMARY KEY (follower_id, followee_id),
+            CHECK (follower_id <> followee_id)
+        );
+        INSERT INTO users(name) VALUES ('alice'), ('bob') ON CONFLICT(name) DO NOTHING;
+        """)?
+}
+
+fn user_id(name: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id FROM users WHERE name = ${name}".scalar<i64>()?
+}
+
+fn insert_post(author_id: i64, author: str, body: str, created_at: i64) -> Post
+    needs { sql.Db } fails { sql.Error } {
+    sql"""
+        INSERT INTO posts(author_id, body, created_at)
+        VALUES (${author_id}, ${body}, ${created_at})
+        RETURNING id, ${author} AS author, body, created_at
+        """.returning_one<Post>()?
+}
+
+fn insert_follow(follower: i64, followee: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO follows(follower_id, followee_id) VALUES (${follower}, ${followee})
+        ON CONFLICT(follower_id, followee_id) DO NOTHING
+        """.exec()?
+}
+
+fn delete_follow(follower: i64, followee: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        DELETE FROM follows WHERE follower_id = ${follower} AND followee_id = ${followee}
+        """.exec()?
+}
+
+fn feed_rows(viewer: i64, before: Option<Cursor>, count: i64) -> Vec<Post>
+    needs { sql.Db } fails { sql.Error } {
+    let boundary = match before {
+        .None => sql"",
+        .Some(cursor) => sql"""
+            AND (p.created_at < ${cursor.created_at}
+                 OR (p.created_at = ${cursor.created_at} AND p.id < ${cursor.id}))
+            """,
+    }
+    sql"""
+        SELECT p.id, u.name AS author, p.body, p.created_at
+        FROM posts AS p
+        JOIN users AS u ON u.id = p.author_id
+        LEFT JOIN follows AS f ON f.followee_id = p.author_id AND f.follower_id = ${viewer}
+        WHERE (p.author_id = ${viewer} OR f.followee_id IS NOT NULL)
+        ${boundary}
+        ORDER BY p.created_at DESC, p.id DESC
+        LIMIT ${count}
+        """.query_as<Post>()?
+}

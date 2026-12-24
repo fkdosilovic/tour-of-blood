@@ -12,7 +12,10 @@ remember what happened in the previous read.
 Then [build `httpcheck`](httpcheck.md) to check HTTP endpoints concurrently
 with a deadline for each request and a local fixture to test against.
 
-The tour uses Blood `0.0.22` and Clang 16 or newer. Installation links
-and commands are in the first chapter. The
-[source repository](https://github.com/fkdosilovic/tour-of-blood)
+Then [build Bloodline (`bline`)](bline.md) to publish posts and follow
+accounts through a local REST API backed by SQLite.
+
+The first two tours use Blood `0.0.22`; Bloodline uses `0.0.19`.
+Native builds use Clang 16 or newer. Each chapter links to its Blood
+release. The [source repository](https://github.com/fkdosilovic/tour-of-blood)
 contains the finished programs and tests.

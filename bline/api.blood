@@ -1,0 +1,104 @@
+namespace bline
+
+@derive(std.Json)
+pub struct NewPost {
+    body: str,
+}
+
+@derive(std.Json)
+pub struct FeedPage {
+    posts: Vec<Post>,
+    next_cursor: Option<str>,
+}
+
+@derive(Copy)
+pub enum ApiError {
+    UnknownUser,
+    InvalidPost,
+    SelfFollow,
+    InvalidPage,
+    Database,
+}
+
+impl http.Status for ApiError {
+    fn status(err: Self) -> u16 {
+        match err {
+            ApiError.UnknownUser => 404,
+            ApiError.InvalidPost | ApiError.SelfFollow | ApiError.InvalidPage => 400,
+            ApiError.Database => 500,
+        }
+    }
+}
+
+@derive(http.Api)
+pub service Bloodline {
+    @http.post(path: "/users/{user}/posts", status: 201)
+    fn publish(user: str, input: NewPost) -> Post fails { ApiError }
+
+    @http.put(path: "/users/{user}/following/{target}", status: 204)
+    fn follow(user: str, target: str) -> () fails { ApiError }
+
+    @http.delete(path: "/users/{user}/following/{target}", status: 204)
+    fn unfollow(user: str, target: str) -> () fails { ApiError }
+
+    @http.get(path: "/users/{user}/feed")
+    fn feed(user: str, limit: Option<i64>, cursor: Option<str>) -> FeedPage fails { ApiError }
+}
+
+fn find_user(name: str) -> i64 needs { sql.Db } fails { ApiError } {
+    try { user_id(name)? } catch {
+        sql.Error.NotFound => fail ApiError.UnknownUser,
+        _ => fail ApiError.Database,
+    }
+}
+
+fn parse_cursor(token: str) -> Cursor fails { ApiError } {
+    let parts = std.text.split_once(token, ":") ?? fail ApiError.InvalidPage
+    let created_at = std.num.parse_i64(parts.before) ?? fail ApiError.InvalidPage
+    let id = std.num.parse_i64(parts.after) ?? fail ApiError.InvalidPage
+    if id <= 0 { fail ApiError.InvalidPage }
+    Cursor { created_at, id }
+}
+
+layer LiveApi: Bloodline needs { sql.Db, std.sys.Clock } {
+    fn publish(user: str, input: NewPost) -> Post fails { ApiError } {
+        if input.body.len() > 1000 || std.text.trim(input.body).len() == 0 {
+            fail ApiError.InvalidPost
+        }
+        let author_id = find_user(user)?
+        let created_at = std.sys.Clock.wall().ns / 1_000_000_000
+        insert_post(author_id, user, input.body, created_at) ?? fail ApiError.Database
+    }
+
+    fn follow(user: str, target: str) -> () fails { ApiError } {
+        let follower = find_user(user)?
+        let followee = find_user(target)?
+        if follower == followee { fail ApiError.SelfFollow }
+        insert_follow(follower, followee) ?? fail ApiError.Database
+    }
+
+    fn unfollow(user: str, target: str) -> () fails { ApiError } {
+        let follower = find_user(user)?
+        let followee = find_user(target)?
+        delete_follow(follower, followee) ?? fail ApiError.Database
+    }
+
+    fn feed(user: str, limit: Option<i64>, cursor: Option<str>) -> FeedPage fails { ApiError } {
+        let size = limit ?? 20
+        if size < 1 || size > 100 { fail ApiError.InvalidPage }
+        let before: Option<Cursor> = match cursor {
+            .None => .None,
+            .Some(token) => .Some(parse_cursor(token)?),
+        }
+        let viewer = find_user(user)?
+        let posts = feed_rows(viewer, before, size + 1) ?? fail ApiError.Database
+        let next_cursor: Option<str> = if posts.len() > size.to_u64() {
+            let _ = posts.pop() ?? fail ApiError.Database
+            let last = posts[size.to_u64() - 1]
+            .Some("${last.created_at}:${last.id}")
+        } else {
+            .None
+        }
+        FeedPage { posts, next_cursor }
+    }
+}
